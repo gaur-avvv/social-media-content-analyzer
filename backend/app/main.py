@@ -21,11 +21,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Mount router on standard /api/v1 as well as /api/backend/api/v1 for Vercel multi-service routing
-app.include_router(api_v1_router, prefix=settings.API_V1_STR)
-app.include_router(api_v1_router, prefix=f"/api/backend{settings.API_V1_STR}")
+# Support multiple prefix patterns for Vercel, Docker, and local development
+app.include_router(api_v1_router, prefix="/api/v1")
+app.include_router(api_v1_router, prefix="/api/backend/api/v1")
+app.include_router(api_v1_router, prefix="/api/backend/v1")
+app.include_router(api_v1_router, prefix="/v1")
 
 @app.get("/")
+@app.get("/api")
 @app.get("/api/backend")
 async def root():
     return {
@@ -35,8 +38,11 @@ async def root():
         "docs_url": "/docs"
     }
 
+@app.get("/health")
+@app.get("/api/health")
 @app.get("/api/v1/health")
 @app.get("/api/backend/health")
+@app.get("/api/backend/api/health")
 @app.get("/api/backend/api/v1/health")
 async def health_check():
     champ_exists = os.path.exists(os.path.join(settings.MODEL_DIR, "champion.joblib"))
