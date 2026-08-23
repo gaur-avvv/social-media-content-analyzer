@@ -1,6 +1,9 @@
 import axios from 'axios';
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
+// When running in browser and NEXT_PUBLIC_API_URL is unset, default to relative path or localhost
+const API_BASE = process.env.NEXT_PUBLIC_API_URL !== undefined
+  ? process.env.NEXT_PUBLIC_API_URL
+  : (typeof window !== 'undefined' ? '' : 'http://localhost:8000');
 
 export interface DocumentMetadata {
   filename: string;
@@ -104,7 +107,8 @@ export async function analyzePayload(params: {
     formData.append('day_of_week', params.dayOfWeek.toString());
   }
 
-  const response = await axios.post<AnalysisResponse>(`${API_BASE}/api/v1/analyze`, formData, {
+  const endpoint = `${API_BASE}/api/v1/analyze`;
+  const response = await axios.post<AnalysisResponse>(endpoint, formData, {
     headers: {
       'Content-Type': 'multipart/form-data',
     },
