@@ -143,7 +143,7 @@ class GeminiService:
                         response_mime_type="application/json",
                         response_schema=PrescriptiveAIOutput,
                         temperature=0.25,
-                        max_output_tokens=1500
+                        max_output_tokens=3000
                     )
                 )
                 if response.text:
