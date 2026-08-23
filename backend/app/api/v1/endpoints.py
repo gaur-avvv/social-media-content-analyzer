@@ -6,7 +6,6 @@ from typing import List, Optional, Dict, Any
 import joblib
 import numpy as np
 import pandas as pd
-import shap
 from fastapi import APIRouter, UploadFile, File, Form, HTTPException, status
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -25,17 +24,15 @@ retriever = HybridRAGRetriever()
 # Load Champion & Fallback Models lazily with safe fallback
 champion_model = None
 fallback_model = None
-tree_explainer = None
 
 def get_models():
-    global champion_model, fallback_model, tree_explainer
+    global champion_model, fallback_model
     if champion_model is None:
         champ_path = os.path.join(settings.MODEL_DIR, "champion.joblib")
         fall_path = os.path.join(settings.MODEL_DIR, "fallback.joblib")
         if os.path.exists(champ_path):
             try:
                 champion_model = joblib.load(champ_path)
-                tree_explainer = shap.TreeExplainer(champion_model)
             except Exception as e:
                 print(f"Failed to load champion model: {e}")
         if os.path.exists(fall_path):
@@ -43,7 +40,7 @@ def get_models():
                 fallback_model = joblib.load(fall_path)
             except Exception as e:
                 print(f"Failed to load fallback model: {e}")
-    return champion_model, fallback_model, tree_explainer
+    return champion_model, fallback_model
 
 class DocumentMetadata(BaseModel):
     filename: str
@@ -175,23 +172,30 @@ async def analyze_content_payload(
     clean_content = _clean_text_for_synthesis(target_text, max_chars=1500) if target_text.strip() else "Professional social media post."
 
     # 2. Leak-Free Feature Vectorization & ML Inference with Circuit Breaker
-    c_model, f_model, explainer = get_models()
+    c_model, f_model = get_models()
     raw_feature_array = build_inference_feature_vector(clean_content, hour=hour, day_of_week=day_of_week)
-    # Wrap in named DataFrame to suppress LightGBM feature-name warnings
     feature_vec = pd.DataFrame(raw_feature_array, columns=FEATURE_COLUMNS)
 
     model_version = "lightgbm_champion_v3"
+    shap_dict = {}
+    
     try:
-        if c_model is not None:
-            raw_pred = float(c_model.predict(feature_vec)[0])
-        elif f_model is not None:
-            raw_pred = float(f_model.predict(feature_vec)[0])
-            model_version = "lightgbm_fallback_v2"
+        active_model = c_model if c_model is not None else f_model
+        if active_model is not None:
+            raw_pred = float(active_model.predict(feature_vec)[0])
+            model_version = "lightgbm_champion_v3" if active_model is c_model else "lightgbm_fallback_v2"
+            
+            # Native C++ TreeSHAP attribution calculation (zero extra dependencies)
+            if hasattr(active_model, "booster_"):
+                contribs = active_model.booster_.predict(feature_vec, pred_contrib=True)[0]
+                # Map feature impacts (excluding the final bias term)
+                feature_impacts = {col: float(round(contribs[i], 4)) for i, col in enumerate(FEATURE_COLUMNS[:len(contribs)-1])}
+                shap_dict = dict(sorted(feature_impacts.items(), key=lambda x: abs(x[1]), reverse=True)[:6])
         else:
             raw_pred = 0.285
             model_version = "heuristic_baseline_v1"
     except Exception as e:
-        print(f"Champion inference failed ({e}), routing to fallback...")
+        print(f"Inference failed ({e}), routing to fallback...")
         if f_model is not None:
             raw_pred = float(f_model.predict(feature_vec)[0])
             model_version = "lightgbm_fallback_circuit_breaker"
@@ -200,18 +204,6 @@ async def analyze_content_payload(
             model_version = "heuristic_circuit_breaker"
 
     predicted_eng = float(np.clip(raw_pred, 0.01, 0.99))
-
-    # Compute Local TreeSHAP Attributions
-    shap_dict = {}
-    try:
-        if explainer is not None:
-            shap_vals = explainer.shap_values(feature_vec)
-            vals = shap_vals[0] if isinstance(shap_vals, list) else shap_vals[0]
-            feature_impacts = {col: float(round(vals[i], 4)) for i, col in enumerate(FEATURE_COLUMNS)}
-            sorted_impacts = dict(sorted(feature_impacts.items(), key=lambda x: abs(x[1]), reverse=True)[:6])
-            shap_dict = sorted_impacts
-    except Exception:
-        pass
 
     if not shap_dict:
         shap_dict = {
@@ -248,7 +240,6 @@ async def analyze_content_payload(
     )
 
     # 4. Generative AI Structured Synthesis (Gemini 2.5 Flash / Resilient Fallback)
-    # Pass the full cleaned text for domain-aware, topic-specific generation
     rag_contexts = [c.text for c in retrieved_chunks]
     prescriptive_output = gemini_service.synthesize(target_text, rag_contexts, predicted_eng)
 
@@ -282,7 +273,6 @@ async def get_evaluation_asset(asset_name: str):
     safe_name = os.path.basename(asset_name)
     path = os.path.join(settings.ASSETS_DIR, safe_name)
     if not os.path.exists(path):
-        # Fallback check inside backend/assets
         backend_assets = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "assets", safe_name)
         if os.path.exists(backend_assets):
             path = backend_assets

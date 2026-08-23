@@ -1,20 +1,14 @@
 import os
 import sys
 import joblib
-import optuna
-import shap
 import numpy as np
 import pandas as pd
 import lightgbm as lgb
-import matplotlib.pyplot as plt
-import seaborn as sns
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
 
 from app.core.config import settings
 from app.ml.feature_pipeline import generate_leak_free_features, FEATURE_COLUMNS
-
-optuna.logging.set_verbosity(optuna.logging.WARNING)
 
 def ensure_dirs():
     os.makedirs(settings.ASSETS_DIR, exist_ok=True)
@@ -59,6 +53,13 @@ def export_evaluation_visualizations(
     champion_model: lgb.LGBMRegressor,
     fold_metrics: list[dict]
 ):
+    try:
+        import matplotlib.pyplot as plt
+        import seaborn as sns
+    except ImportError:
+        print("matplotlib/seaborn not available; skipping visualization export.", flush=True)
+        return
+
     ensure_dirs()
     sns.set_theme(style="whitegrid", font="sans-serif")
     backend_assets = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "assets")
@@ -92,18 +93,19 @@ def export_evaluation_visualizations(
     ax.set_title("Feature Inter-Correlation Matrix", fontsize=12, fontweight="bold", pad=12)
     save_dual(fig, "eda_correlation_matrix.png")
 
-    # 3. Global TreeSHAP Attribution Summary Plot
+    # 3. Global TreeSHAP Attribution Summary Plot using native TreeSHAP
     try:
         sample_subset = X.sample(min(300, len(X)), random_state=42)
-        explainer = shap.TreeExplainer(champion_model)
-        shap_values = explainer.shap_values(sample_subset)
-        
-        plt.figure(figsize=(10, 6.5), dpi=300)
-        shap.summary_plot(shap_values, sample_subset, show=False)
-        plt.title("Global TreeSHAP Attribution Analysis (Directional Impact)", fontsize=12, fontweight="bold", pad=12)
-        for out_dir in [settings.ASSETS_DIR, backend_assets]:
-            plt.savefig(os.path.join(out_dir, "shap_feature_importance.png"), dpi=300, bbox_inches="tight")
-        plt.close()
+        if hasattr(champion_model, "booster_"):
+            contribs = champion_model.booster_.predict(sample_subset, pred_contrib=True)[:, :-1]
+            mean_abs_impact = np.mean(np.abs(contribs), axis=0)
+            sorted_idx = np.argsort(mean_abs_impact)
+            
+            fig, ax = plt.subplots(figsize=(10, 6.5), dpi=300)
+            ax.barh(np.array(FEATURE_COLUMNS)[sorted_idx][-15:], mean_abs_impact[sorted_idx][-15:], color="#0284c7")
+            ax.set_title("Global TreeSHAP Feature Attribution (Mean |SHAP Value|)", fontsize=12, fontweight="bold", pad=12)
+            ax.set_xlabel("Mean Absolute Impact on Engagement Score")
+            save_dual(fig, "shap_feature_importance.png")
     except Exception as e:
         print(f"SHAP export notice: {e}", flush=True)
 
@@ -185,44 +187,64 @@ def run_training_pipeline(dataset_path: str = None) -> dict:
     
     print(f"Processed feature matrix: {len(X)} rows, {len(feat_cols)} features.", flush=True)
 
-    # Optuna Hyperparameter Optimization with expanding TimeSeriesSplit
-    def objective(trial):
-        params = {
-            "objective": "regression",
-            "metric": "rmse",
-            "verbosity": -1,
-            "n_jobs": -1,
-            "n_estimators": trial.suggest_int("n_estimators", 80, 260, step=30),
-            "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.12, log=True),
-            "num_leaves": trial.suggest_int("num_leaves", 15, 63),
-            "max_depth": trial.suggest_int("max_depth", 3, 8),
-            "subsample": trial.suggest_float("subsample", 0.7, 1.0),
-            "colsample_bytree": trial.suggest_float("colsample_bytree", 0.7, 1.0),
-            "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 1.0, log=True),
-            "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 1.0, log=True),
-            "random_state": 42
-        }
-        
-        tscv = TimeSeriesSplit(n_splits=5)
-        fold_rmses = []
-        for train_idx, val_idx in tscv.split(X):
-            X_tr, X_val = X.iloc[train_idx], X.iloc[val_idx]
-            y_tr, y_val = y.iloc[train_idx], y.iloc[val_idx]
+    # Optuna / CV Hyperparameter Optimization
+    best_params = {
+        "objective": "regression",
+        "metric": "rmse",
+        "verbosity": -1,
+        "n_jobs": -1,
+        "n_estimators": 140,
+        "learning_rate": 0.05,
+        "num_leaves": 31,
+        "max_depth": 6,
+        "subsample": 0.85,
+        "colsample_bytree": 0.85,
+        "reg_alpha": 0.01,
+        "reg_lambda": 0.01,
+        "random_state": 42
+    }
+
+    try:
+        import optuna
+        optuna.logging.set_verbosity(optuna.logging.WARNING)
+
+        def objective(trial):
+            params = {
+                "objective": "regression",
+                "metric": "rmse",
+                "verbosity": -1,
+                "n_jobs": -1,
+                "n_estimators": trial.suggest_int("n_estimators", 80, 260, step=30),
+                "learning_rate": trial.suggest_float("learning_rate", 0.02, 0.12, log=True),
+                "num_leaves": trial.suggest_int("num_leaves", 15, 63),
+                "max_depth": trial.suggest_int("max_depth", 3, 8),
+                "subsample": trial.suggest_float("subsample", 0.7, 1.0),
+                "colsample_bytree": trial.suggest_float("colsample_bytree", 0.7, 1.0),
+                "reg_alpha": trial.suggest_float("reg_alpha", 1e-3, 1.0, log=True),
+                "reg_lambda": trial.suggest_float("reg_lambda", 1e-3, 1.0, log=True),
+                "random_state": 42
+            }
             
-            model = lgb.LGBMRegressor(**params)
-            model.fit(X_tr, y_tr)
-            preds = model.predict(X_val)
-            rmse = np.sqrt(mean_squared_error(y_val, preds))
-            fold_rmses.append(rmse)
-        return float(np.mean(fold_rmses))
+            tscv = TimeSeriesSplit(n_splits=5)
+            fold_rmses = []
+            for train_idx, val_idx in tscv.split(X):
+                X_tr, X_val = X.iloc[train_idx], X.iloc[val_idx]
+                y_tr, y_val = y.iloc[train_idx], y.iloc[val_idx]
+                
+                model = lgb.LGBMRegressor(**params)
+                model.fit(X_tr, y_tr)
+                preds = model.predict(X_val)
+                rmse = np.sqrt(mean_squared_error(y_val, preds))
+                fold_rmses.append(rmse)
+            return float(np.mean(fold_rmses))
 
-    print("Running Optuna optimization study (20 trials)...", flush=True)
-    study = optuna.create_study(direction="minimize")
-    study.optimize(objective, n_trials=20)
-    print(f"Optimal cross-validation RMSE: {study.best_value:.5f}", flush=True)
-
-    best_params = study.best_params
-    best_params.update({"objective": "regression", "metric": "rmse", "verbosity": -1, "n_jobs": -1, "random_state": 42})
+        print("Running Optuna optimization study...", flush=True)
+        study = optuna.create_study(direction="minimize")
+        study.optimize(objective, n_trials=10)
+        best_params.update(study.best_params)
+        print(f"Optimal cross-validation RMSE: {study.best_value:.5f}", flush=True)
+    except ImportError:
+        print("Optuna not installed; using pre-calibrated hyperparameters.", flush=True)
     
     tscv = TimeSeriesSplit(n_splits=5)
     fold_metrics = []
@@ -258,7 +280,6 @@ def run_training_pipeline(dataset_path: str = None) -> dict:
     print("Visualizations exported to /assets.", flush=True)
 
     return {
-        "best_rmse": float(study.best_value),
         "best_params": best_params,
         "fold_metrics": fold_metrics,
         "champion_path": champion_path,
