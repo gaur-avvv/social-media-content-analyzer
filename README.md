@@ -62,7 +62,7 @@ The system accepts social media content from multiple input modes — text draft
 |---|---|
 | Frontend | Next.js 15, TypeScript, Tailwind CSS, Recharts |
 | Backend | FastAPI, Python 3.12, Pydantic v2 |
-| ML Engine | LightGBM, Optuna, SHAP, scikit-learn |
+| ML Engine | LightGBM, Optuna, scikit-learn, native TreeSHAP |
 | RAG Engine | `sentence-transformers`, `rank-bm25`, cross-encoder |
 | Generative AI | Gemini 2.5 Flash (`google-genai` SDK) |
 | PDF Extraction | `pdfplumber`, `pytesseract`, `pdf2image` |
@@ -70,18 +70,22 @@ The system accepts social media content from multiple input modes — text draft
 
 ---
 
-## Evaluation Assets
+## Evaluation Assets & Pre-Training Visualizations
 
-The model training pipeline exports six high-DPI diagnostic figures to `/backend/assets`:
+The pre-training EDA and model training pipeline exports high-DPI figures to `/assets`:
 
 | File | Description |
 |---|---|
-| `time_series_split.png` | 5-fold expanding-window temporal validation protocol |
-| `eda_correlation_matrix.png` | Feature inter-correlation matrix across all 26 signals |
-| `shap_feature_importance.png` | Global TreeSHAP directional attribution summary |
-| `cv_metrics_comparison.png` | Fold-by-fold RMSE, MAE, and R² cross-validation benchmarks |
-| `residuals_vs_predicted.png` | Residual error distribution and homoscedasticity diagnostics |
-| `ragas_metrics_radar.png` | RAGAS multi-metric evaluation radar (threshold ≥ 0.90) |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/eda_platform_distribution.png) | Pre-training EDA: Engagement rate boxplot distribution across social media platforms |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/eda_temporal_dynamics.png) | Pre-training EDA: Mean engagement rates across hour-of-day and day-of-week |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/eda_sentiment_toxicity_density.png) | Pre-training EDA: Sentiment polarity vs. toxicity score interaction on engagement |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/eda_feature_distributions.png) | Pre-training EDA: Character counts, word counts, and target distributions |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/eda_correlation_matrix.png) | Pre-training EDA: Feature inter-correlation matrix across all 26 signals |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/time_series_split.png) | 5-fold expanding-window temporal validation protocol (zero lookahead leakage) |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/shap_feature_importance.png) | Global TreeSHAP directional attribution summary |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/cv_metrics_comparison.png) | Fold-by-fold RMSE, MAE, and R² cross-validation benchmarks |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/residuals_vs_predicted.png) | Residual error distribution and homoscedasticity diagnostics |
+| ![](https://github.com/gaur-avvv/social-media-content-analyzer/blob/master/assets/ragas_metrics_radar.png) | RAGAS multi-metric evaluation radar (threshold ≥ 0.90) |
 
 These are viewable from the **Diagnostics** button in the application header.
 
@@ -109,7 +113,7 @@ pip install -r requirements.txt
 cp .env.example .env
 # Edit .env and insert your GEMINI_API_KEY
 
-# Train model and export evaluation assets
+# Run pre-training EDA and train model to export evaluation assets
 python -m app.ml.train
 
 # Run tests (8 tests, expected: all pass)
@@ -145,6 +149,7 @@ social-media-content-analyzer/
 │   │   ├── api/v1/endpoints.py       # FastAPI routes and response models
 │   │   ├── core/config.py            # Pydantic settings with .env loading
 │   │   ├── ml/
+│   │   │   ├── eda_visualizations.py # Pre-training exploratory data analysis
 │   │   │   ├── feature_pipeline.py   # 26-feature leak-free transformation
 │   │   │   ├── train.py              # Optuna + TimeSeriesSplit training engine
 │   │   │   └── models/               # Serialized champion and fallback models

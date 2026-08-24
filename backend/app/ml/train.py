@@ -178,6 +178,14 @@ def run_training_pipeline(dataset_path: str = None) -> dict:
         print(f"Dataset not located at {path}. Generating synthetic series...", flush=True)
         raw_df = generate_synthetic_data(2500)
 
+    # Step 1: Pre-training Data Visualization (EDA)
+    print("Executing Pre-Training Exploratory Data Analysis (EDA) visualizations...", flush=True)
+    try:
+        from app.ml.eda_visualizations import generate_eda_visualizations
+        generate_eda_visualizations(raw_df)
+    except Exception as e:
+        print(f"EDA generation notice: {e}", flush=True)
+
     target_col = "engagement_rate" if "engagement_rate" in raw_df.columns else "engagement"
     
     print("Executing leak-free feature transformations...", flush=True)
