@@ -128,5 +128,6 @@ export async function checkBackendHealth(): Promise<{ status: string; champion_m
 }
 
 export function getAssetUrl(assetName: string): string {
-  return `${API_BASE}/api/v1/assets/${assetName}`;
+  // Static assets are served from Next.js public directory across Vercel CDN and locally
+  return `/assets/${assetName}`;
 }

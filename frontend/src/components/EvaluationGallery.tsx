@@ -174,6 +174,12 @@ export const EvaluationGallery: React.FC<EvaluationGalleryProps> = ({
                     alt={selectedAsset.title}
                     className="max-h-[420px] w-auto object-contain rounded-lg shadow-sm cursor-pointer hover:opacity-95 transition"
                     onClick={() => setLightboxImg(getAssetUrl(selectedAsset.filename))}
+                    onError={(e) => {
+                      const target = e.currentTarget;
+                      if (!target.src.includes('/api/v1/assets/')) {
+                        target.src = `/api/v1/assets/${selectedAsset.filename}`;
+                      }
+                    }}
                   />
                 </div>
               </div>
