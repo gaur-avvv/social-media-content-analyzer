@@ -1,9 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  // Enable standalone output for minimal Docker image
-  output: 'standalone',
+  // Use standalone output only when building for Docker (not on Vercel)
+  output: process.env.VERCEL ? undefined : 'standalone',
 
-  // Proxy /api/* → backend only during local development when backendUrl is provided
+  // Proxy /api/* → backend only during local development
   async rewrites() {
     if (process.env.NODE_ENV === 'development') {
       const backendUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000';
